@@ -606,6 +606,30 @@ def deliver_pending_signals(force: bool = False) -> None:
 # ════════════════════════════════════════════════════════════
 HANDLERS = {"buy": handle_buy, "pass": handle_pass, "cancel_buy": handle_cancel_buy}
 
+# 예수금 확인 명령: /balance (메뉴 버튼) 또는 '예수금'·'잔고' 입력
+BALANCE_WORDS = {"/balance", "예수금", "잔고", "/예수금"}
+
+
+def is_balance_command(text: str) -> bool:
+    word = text.strip().split("@")[0].lower()       # 그룹방의 '/balance@봇이름' 형태도 허용
+    return word in BALANCE_WORDS
+
+
+def handle_balance(chat_id: int) -> None:
+    try:
+        buying_power = toss_buying_power_usd()
+    except Exception as e:
+        print(f"[토스] 예수금 명령 조회 실패: {type(e).__name__}: {e}")
+        send_message(chat_id, "⚠️ 달러 예수금 조회 실패, 잠시 후 다시 시도해주세요")
+        return
+    lines = ["🇺🇸 미국주식 계좌", f"💰 달러 예수금: ${buying_power:,.2f}"]
+    committed = committed_budget(load_positions())
+    if committed > 0:
+        lines.append(f"(승인했지만 아직 주문 전인 금액 ${committed:,.2f} 제외 → "
+                     f"사용 가능 ${max(buying_power - committed, 0):,.2f})")
+    send_message(chat_id, "\n".join(lines))
+    print(f"[명령] 예수금 조회 ${buying_power:,.2f}")
+
 
 def is_allowed(chat_id) -> bool:
     return str(chat_id) == ALLOWED_CHAT_ID
@@ -637,6 +661,9 @@ def process_update(update: dict) -> None:
         msg = update["message"]
         chat_id = msg["chat"]["id"]
         if "text" in msg and is_allowed(chat_id):
+            if is_balance_command(msg["text"]):
+                handle_balance(chat_id)
+                return
             try:
                 handle_text(chat_id, msg)
             except Exception as e:
@@ -650,6 +677,8 @@ def main() -> None:
 
     if not TOSS_CLIENT_ID or not TOSS_CLIENT_SECRET:
         print("[경고] TOSS_CLIENT_ID / TOSS_CLIENT_SECRET 없음 → 승인 시 예수금 조회가 실패합니다")
+    # 텔레그램 입력창 '메뉴' 버튼에 예수금 확인 명령 표시
+    tg_call("setMyCommands", {"commands": [{"command": "balance", "description": "달러 예수금 확인"}]})
     print(f"봇 시작됨 (허용 Chat ID {ALLOWED_CHAT_ID}, SSM {SSM_KEY} @ {AWS_REGION})")
     offset = None
     while True:
