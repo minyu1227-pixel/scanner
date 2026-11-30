@@ -6,6 +6,6 @@ compatibility_date = "2026-11-01"
 # worker.js의 PRIMARY_CRON / BACKUP_CRON 과 값이 같아야 합니다.
 [triggers]
 crons = [
-  "0 3 * * 1-5",  # 평일 한국시간 12:00 — 1차
-  "0 4 * * 1-5",  # 평일 한국시간 13:00 — 2차(백업)
+  "0 3 * * MON-FRI",  # 평일 한국시간 12:00 — 1차
+  "0 4 * * MON-FRI",  # 평일 한국시간 13:00 — 2차(백업)
 ]

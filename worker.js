@@ -15,8 +15,8 @@ const WORKFLOW_FILE = "scan.yml";   // .github/workflows/scan.yml
 const BRANCH = "main";
 
 // cron은 UTC 기준 — wrangler.toml의 [triggers] crons 값과 반드시 같아야 합니다.
-const PRIMARY_CRON = "0 3 * * 1-5"; // 평일 한국시간 12:00
-const BACKUP_CRON = "0 4 * * 1-5";  // 평일 한국시간 13:00 (백업)
+const PRIMARY_CRON = "0 3 * * MON-FRI"; // 평일 한국시간 12:00
+const BACKUP_CRON = "0 4 * * MON-FRI";  // 평일 한국시간 13:00 (백업)
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
