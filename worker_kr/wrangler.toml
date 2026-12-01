@@ -9,3 +9,7 @@ crons = [
   "30 7 * * MON-FRI",  # 평일 한국시간 16:30 — 1차
   "30 8 * * MON-FRI",  # 평일 한국시간 17:30 — 2차(백업)
 ]
+
+# 실행 기록(console.log·오류) 보관 — 실패 원인 확인용
+[observability]
+enabled = true
