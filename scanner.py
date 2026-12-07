@@ -457,13 +457,20 @@ def download_batch(tickers: list[str], period: str) -> dict[str, pd.DataFrame]:
 
 
 def drop_incomplete_bar(df: pd.DataFrame) -> pd.DataFrame:
-    """미국 장 마감(16:00 ET) 전이면 오늘 진행 중인 봉을 제외 (Pine barstate.isconfirmed 대응)."""
+    """아직 정규장 종가(16:00 ET)가 확정되지 않은 봉을 제외 (Pine barstate.isconfirmed 대응).
+
+    · 오늘(뉴욕 날짜) 봉: 16:00 전이면 제외
+    · 내일 이후 날짜 봉: 항상 제외 — 23시간 거래(야간장 21:00 ET~)가 시작된 뒤
+      데이터 제공처가 다음 거래일 봉을 미리 만들어 줄 수 있어서 막아 둠
+    """
     if df.empty:
         return df
     now = pd.Timestamp.now(tz="America/New_York")
-    if df.index[-1].date() == now.date() and (now.hour, now.minute) < (16, 0):
-        return df.iloc[:-1]
-    return df
+    today = now.date()
+    closed_today = (now.hour, now.minute) >= (16, 0)
+    bar_dates = pd.Index([ts.date() for ts in df.index])
+    keep = (bar_dates < today) | ((bar_dates == today) & closed_today)
+    return df[keep]
 
 
 # ════════════════════════════════════════════════════════════
