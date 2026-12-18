@@ -607,6 +607,30 @@ def emergency_sell(toss, symbol: str, pos: dict, qty: int, reason: str) -> None:
     log(f"{lbl}: 긴급 시장가 매도 {qty}주 orderId={order_id}")
 
 
+TRADES_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trades_kr.jsonl")
+
+
+def record_closed_trade(symbol: str, pos: dict, sell_price: float | None) -> None:
+    """종료된 거래를 trades_kr.jsonl 에 한 줄 추가 (daily_pnl.py 일일 리포트용).
+    매도가는 종료를 감지한 시점의 현재가라 실제 체결가와 조금 다를 수 있음. 기록 실패가 매매를 막지 않음."""
+    if DRY_RUN:
+        return
+    try:
+        buy = float(pos.get("buy_price") or 0)
+        qty = float(pos.get("quantity") or 0)
+        pnl = None
+        if sell_price and buy and qty:
+            half = FEE_BUFFER / 2
+            pnl = round((sell_price * (1 - half) - buy * (1 + half)) * qty)
+        rec = {"closed_at": utc_now_iso(), "symbol": symbol, "name": pos.get("name"), "qty": qty,
+               "buy_price": buy, "sell_price": sell_price, "pnl": pnl,
+               "emergency": bool(pos.get("sell_order_id"))}
+        with open(TRADES_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:
+        log(f"{symbol}: 거래 기록 저장 실패 {type(e).__name__}: {e}")
+
+
 def close_position(toss, symbol: str, pos: dict) -> None:
     lbl = label(symbol, pos)
     leftover = []
@@ -617,11 +641,13 @@ def close_position(toss, symbol: str, pos: dict) -> None:
             leftover.append(str(pos.get(key)))
             log(f"{lbl}: 남은 조건주문 {pos.get(key)} 취소 실패 {e}")
     buy = float(pos.get("buy_price") or 0)
+    price = None
     try:
         price = toss.last_price(symbol)
         price_line = f"\n매수가 {won(buy)} → 현재가 약 {won(price)} ({pct(price, buy)})"
     except Exception:
         price_line = f"\n매수가 {won(buy)}"
+    record_closed_trade(symbol, pos, price)
     remove_position(symbol)
     how = "긴급 시장가 매도가 체결됐어요." if pos.get("sell_order_id") else \
           "보유 수량이 0이 됐어요 (토스 조건주문 체결 또는 직접 매도)."
