@@ -1,13 +1,13 @@
 """
 daily_pnl.py
 ──────────────────────────────────────────────────────────────
-매일 아침 한 번, 미국주식·한국주식·비트코인 자동매매의 '지난 리포트 이후' 수익을 텔레그램으로 보냅니다.
-(EC2 크론, 매일 07:00 KST — 미국 정규장 마감 05:00~06:00 KST 이후)
+평일 아침 한 번, 미국주식·한국주식(비트코인은 INCLUDE_BTC) 자동매매의 '지난 리포트 이후' 수익을 텔레그램으로 보냅니다.
+(EC2 크론 `50 23 * * 0-4` = 평일 08:50 KST — 서버가 06:30~08:40 KST·주말에 꺼져 있어서 켜진 직후)
 
   미국주식 : trades_us.jsonl (monitor.py가 포지션 종료 때 기록) → 기간 안에 끝난 거래의 실현손익
              + SSM /scanner/positions 의 보유 종목 평가손익 (토스 현재가)
   한국주식 : trades_kr.jsonl (monitor_kr.py 기록) + SSM /scanner-kr/positions — 미국과 같은 방식
-  비트코인 : ~/btc-bot/state_live.json 의 원화·BTC 수량 × 업비트 현재가 = 평가금액
+  비트코인 : (INCLUDE_BTC=True 일 때만, 2026-12-22 중단) ~/btc-bot/state_live.json 의 원화·BTC 수량 × 업비트 현재가 = 평가금액
              → 지난 리포트 대비 증감, 시작 예산 대비 누적 수익률, 기간 안 매매 내역(logs/trades_live.csv)
 
   · 주식 실현손익은 '종료를 감지한 시점 현재가'로 추정한 값이라 실제 체결가와 약간 다를 수 있음 (수수료 반영)
@@ -37,6 +37,7 @@ STATE_FILE = os.path.join(HERE, "daily_pnl_state.json")
 US_TRADES = os.path.join(HERE, "trades_us.jsonl")
 KR_TRADES = os.path.join(HERE, "trades_kr.jsonl")
 BTC_DIR = os.path.expanduser("~/btc-bot")
+INCLUDE_BTC = False   # 비트코인 자동매매 중단(2026-12-22) → 리포트에서 제외. 재개하면 True
 KST = ZoneInfo("Asia/Seoul")
 HELD = ("OPEN", "BREAKEVEN")
 WAITING = ("APPROVED", "PENDING")
@@ -233,9 +234,13 @@ def build_report(now: datetime, state: dict, price_getter) -> tuple[str, float |
                                 load_ssm_positions("/scanner/positions"), price_getter)
     kr_lines, _ = stock_section("🇰🇷 한국주식", "원", closed_trades(KR_TRADES, start, now),
                                 load_ssm_positions("/scanner-kr/positions"), price_getter)
-    btc_lines, equity = btc_section(state.get("btc_equity"), start, now)
+    body = us_lines + [""] + kr_lines
+    equity = None
+    if INCLUDE_BTC:
+        btc_lines, equity = btc_section(state.get("btc_equity"), start, now)
+        body += [""] + btc_lines
     foot = ["", "※ 주식 실현손익은 종료 감지 시점 현재가 기준 추정치(수수료 반영)예요. 정확한 금액은 토스 앱에서 확인해주세요."]
-    return "\n".join(head + us_lines + [""] + kr_lines + [""] + btc_lines + foot), equity
+    return "\n".join(head + body + foot), equity
 
 
 def main() -> None:
