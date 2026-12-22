@@ -67,6 +67,8 @@ TAKE_PROFIT_PCT =  0.05
 BREAKEVEN_PCT   =  0.03
 FEE_BUFFER      =  0.002   # 토스 왕복 수수료(매수 0.1% + 매도 0.1% + SEC Fee) 상쇄용
 COND_EXPIRE_DAYS = 90      # 조건주문 만료일 = 등록일 + 90일 (매일 장 마감 때 취소하므로 사실상 안 씀)
+MARKET_BUY_MARGIN = 1.1    # 예수금 부족 거절 시, 현재가 × 1.1 기준으로 수량을 줄여 1번 재시도
+                           # (실측: 주문액 대비 예수금 여유 1%는 거절, 9%는 접수 → 10%로 잡음)
 HELD = ("OPEN", "BREAKEVEN")
 
 ssm = boto3.client("ssm", region_name=AWS_REGION)
@@ -438,12 +440,23 @@ def handle_approved(toss_getter, symbol: str, pos: dict, assume_open: bool) -> N
         log(f"(dry-run) 시장가 매수 생략: {symbol} {qty}주 (기존 보유 {qty_before:g}주)")
         return
 
+    attempt_qty = qty
     try:
-        order_id = toss.market_buy(symbol, qty)
+        try:
+            order_id = toss.market_buy(symbol, attempt_qty)
+        except TossError as e:
+            # 시장가 주문은 가격 상승에 대비해 주문 금액보다 예수금을 더 잡음 → 수량을 줄여 1번 재시도
+            reduced = math.floor(spend / (price * MARKET_BUY_MARGIN))
+            if e.code != "insufficient-buying-power" or not (1 <= reduced < attempt_qty):
+                raise
+            log(f"{symbol}: {attempt_qty}주 예수금 부족 거절 → {reduced}주로 재시도")
+            attempt_qty = reduced
+            order_id = toss.market_buy(symbol, attempt_qty)
     except TossError as e:
         if e.code == "insufficient-buying-power":
-            notify(f"⚠️ {symbol} 매수 불가\n달러 예수금이 부족해요 (예수금 ${available:,.2f}). "
-                   f"토스 앱에서 달러로 환전해주세요.\n승인 기록을 지웠어요.")
+            log(f"{symbol}: {attempt_qty}주 예수금 부족 거절 → 승인 기록 삭제")
+            notify(f"⚠️ {symbol} 매수 불가\n달러 예수금이 부족해요 (예수금 ${available:,.2f}, "
+                   f"{attempt_qty}주 × 약 ${price:,.2f}). 토스 앱에서 달러로 환전해주세요.\n승인 기록을 지웠어요.")
             remove_position(symbol)
             return
         # 그 밖의 거절(장 휴일·일시 오류 등) → 주문은 안 들어감. APPROVED 유지, 같은 오류는 하루 1번만 알림
@@ -457,15 +470,16 @@ def handle_approved(toss_getter, symbol: str, pos: dict, assume_open: bool) -> N
     except Exception as e:
         # 응답을 못 받음 → 주문이 들어갔는지 알 수 없음. 다시 주문하면 중복 매수 위험 → PENDING(주문번호 없음)으로 두고 체결 여부만 확인
         log(f"{symbol}: 주문 응답 없음 ({type(e).__name__}: {e}) → 체결 여부로 확인")
-        update_position(symbol, {**base, "status": "PENDING", "order_id": None, "order_unknown": True})
-        notify(f"⚠️ {symbol} 매수 주문 결과를 확인하지 못했어요 ({qty}주).\n"
+        update_position(symbol, {**base, "quantity_ordered": attempt_qty, "status": "PENDING",
+                                 "order_id": None, "order_unknown": True})
+        notify(f"⚠️ {symbol} 매수 주문 결과를 확인하지 못했어요 ({attempt_qty}주).\n"
                f"체결되면 알려드릴게요. 토스 앱에서도 확인해주세요.")
         return
 
-    update_position(symbol, {**base, "status": "PENDING", "order_id": order_id})
-    notify(f"🛒 {symbol} 시장가 매수 주문 접수\n{qty}주 × 약 ${price:,.2f} = 약 ${qty * price:,.2f}\n"
+    update_position(symbol, {**base, "quantity_ordered": attempt_qty, "status": "PENDING", "order_id": order_id})
+    notify(f"🛒 {symbol} 시장가 매수 주문 접수\n{attempt_qty}주 × 약 ${price:,.2f} = 약 ${attempt_qty * price:,.2f}\n"
            f"체결되면 다시 알려드릴게요.")
-    log(f"{symbol}: 주문 접수 orderId={order_id} {qty}주")
+    log(f"{symbol}: 주문 접수 orderId={order_id} {attempt_qty}주")
 
 
 # ════════════════════════════════════════════════════════════
